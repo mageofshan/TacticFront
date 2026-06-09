@@ -1,0 +1,201 @@
+// ═══════════════════════════════════════════════════════════════
+// UNIT DATA — All units from GDD research tree
+// ═══════════════════════════════════════════════════════════════
+
+export const UNITS = {
+  // ── BASE UNITS (no research required) ──────────────────────
+  infantry: {
+    name: 'Standard Infantry',
+    tier: 0,
+    attack: 30, defense: 25, hp: 150,
+    goldCost: 20, manpower: 1,
+    passives: [],
+    researchReq: null,
+  },
+
+  // ── SCIENCE TRACK UNITS ────────────────────────────────────
+  arquebusier: {
+    name: 'Arquebusier',
+    tier: 1,
+    attack: 45, defense: 22, hp: 180,
+    goldCost: 35, manpower: 2,
+    resourceCost: { gunpowder: 4 },
+    passives: ['Ignores 10% terrain defense bonus'],
+    terrainDefIgnore: 0.10,
+    researchReq: 'sci_gunpowder',
+  },
+  ironclad_infantry: {
+    name: 'Ironclad Infantry',
+    tier: 2,
+    attack: 72, defense: 58, hp: 280,
+    goldCost: 65, manpower: 3,
+    resourceCost: { steel: 8 },
+    passives: ['Only -20% mountain move penalty (vs -50%)'],
+    mountainMoveOverride: 0.80,
+    researchReq: 'sci_industrial',
+  },
+  combat_drone: {
+    name: 'Combat Drone Swarm',
+    tier: 4,
+    attack: 145, defense: 95, hp: 420,
+    goldCost: 380, manpower: 1,
+    resourceCost: { circuits: 15, steel: 20 },
+    passives: [
+      'Ignores all terrain modifiers',
+      'Auto-reinforces nearest battle within 10 tiles if idle >5s',
+      'Cannot benefit from Morale/Faith bonuses',
+    ],
+    ignoresTerrain: true,
+    autoReinforceRange: 10,
+    immuneToMorale: true,
+    researchReq: 'sci_autonomous',
+  },
+
+  // ── THEOLOGY TRACK UNITS ───────────────────────────────────
+  preacher: {
+    name: 'Preacher',
+    tier: 0,
+    attack: 0, defense: 8, hp: 80,
+    goldCost: 40, manpower: 1,
+    passives: [
+      '+12% Morale to allies within 2 tiles',
+      'On death: -10% Morale to allies within 3 tiles for 30s',
+    ],
+    moraleAura: 0.12, moraleAuraRange: 2,
+    deathDebuff: -0.10, deathDebuffRange: 3, deathDebuffDuration: 30,
+    isNonCombat: true,
+    researchReq: 'theo_sacred',
+  },
+  scholar_diplomat: {
+    name: 'Scholar-Diplomat',
+    tier: 0,
+    attack: 0, defense: 12, hp: 100,
+    goldCost: 80, manpower: 1,
+    passives: [
+      '+25% peace offer acceptance when in capital',
+      '+60s alliance duration per diplomat in capital (max +240s)',
+    ],
+    peaceBonus: 0.25,
+    allianceExtension: 60, maxAllianceExtension: 240,
+    isNonCombat: true,
+    researchReq: 'theo_scholastic',
+  },
+  zealot_infantry: {
+    name: 'Zealot Infantry',
+    tier: 3,
+    attack: 98, defense: 45, hp: 220,
+    goldCost: 0, manpower: 2,
+    faithCost: 25,
+    passives: [
+      '+30% Attack in friendly territory',
+      'Immune to ally-death Morale penalties',
+      '-20% Defense outside friendly territory',
+    ],
+    homeAttackBonus: 0.30,
+    immuneToAllyDeathMorale: true,
+    awayDefensePenalty: -0.20,
+    researchReq: 'theo_transcendent',
+  },
+
+  // ── GOVERNMENT TRACK UNITS ─────────────────────────────────
+  knight: {
+    name: 'Knight',
+    tier: 2,
+    attack: 85, defense: 60, hp: 320,
+    goldCost: 95, manpower: 3,
+    resourceCost: { iron: 5 },
+    passives: [
+      '+20% speed on flat/grassland',
+      'Blocked on mountain tier ≥3',
+      '+15% Attack on first contact tick (charge)',
+    ],
+    grassSpeedBonus: 0.20,
+    mountainBlocked: true,
+    chargeBonus: 0.15,
+    researchReq: 'gov_feudal',
+  },
+  professional_soldier: {
+    name: 'Professional Soldier',
+    tier: 2,
+    attack: 68, defense: 72, hp: 295,
+    goldCost: 55, manpower: 2,
+    passives: [
+      '-30% upkeep cost',
+      'Immune to ally-death Morale debuff',
+      '+5% Defense/min when stationary (max +25%)',
+    ],
+    upkeepReduction: 0.30,
+    immuneToAllyDeathMorale: true,
+    entrenchRate: 0.05, entrenchMax: 0.25,
+    researchReq: 'gov_constitutional',
+  },
+  elite_shock: {
+    name: 'Elite Shock Division',
+    tier: 4,
+    attack: 132, defense: 88, hp: 480,
+    goldCost: 220, manpower: 4,
+    resourceCost: { steel: 12 },
+    passives: [
+      'Immune to encirclement debuff for first 60s',
+      '+22% Attack vs higher-Morale enemies',
+      '-10% Defense in peacetime',
+    ],
+    encirclementImmunity: 60,
+    underdogAttackBonus: 0.22,
+    peacetimeDefPenalty: -0.10,
+    researchReq: 'gov_total_state',
+  },
+
+  // ── RELIGION TRACK UNITS ───────────────────────────────────
+  temple_guard: {
+    name: 'Temple Guard',
+    tier: 2,
+    attack: 62, defense: 88, hp: 340,
+    goldCost: 50, manpower: 2,
+    faithCost: 10,
+    passives: [
+      '+25% Defense in city influence',
+      '+15% Defense near Temple/Shrine/Reliquary',
+      'Defensive only — cannot attack-move',
+    ],
+    cityDefenseBonus: 0.25,
+    templeDefenseBonus: 0.15,
+    defensiveOnly: true,
+    researchReq: 'rel_pantheon',
+  },
+  holy_knight: {
+    name: 'Holy Knight',
+    tier: 3,
+    attack: 115, defense: 78, hp: 390,
+    goldCost: 140, manpower: 3,
+    faithCost: 20,
+    resourceCost: { iron: 6 },
+    passives: [
+      'Ignores 15% of city combat penalty',
+      '+10% Morale aura (2 tiles, stacks with Preacher)',
+      'On death: +20 Faith Points to faction',
+    ],
+    cityPenaltyIgnore: 0.15,
+    moraleAura: 0.10, moraleAuraRange: 2,
+    martyrdomFaith: 20,
+    researchReq: 'rel_holy_orders',
+  },
+  divine_avatar: {
+    name: 'Divine Avatar',
+    tier: 5,
+    attack: 210, defense: 155, hp: 800,
+    goldCost: 500, manpower: 5,
+    faithCost: 100,
+    resourceCost: { steel: 20 },
+    passives: [
+      '+35% momentum acceleration to all battles within 5 tiles',
+      'On death: -40% Morale collapse for 120s',
+      'Blocked if faction has broken any alliance',
+    ],
+    battleAccelAura: 0.35, battleAccelRange: 5,
+    deathMoraleCollapse: -0.40, deathMoraleDuration: 120,
+    unique: true, // one per faction per session
+    requiresNoBetrayals: true,
+    researchReq: 'rel_divine_mandate',
+  },
+};
