@@ -87,9 +87,18 @@ export class TerritoryLayer {
         const rgb = hexToRgbSafe(f.factionColor);
         color = [rgb.r, rgb.g, rgb.b];
       }
-      this.pixelBuffer[off] = color[0];
-      this.pixelBuffer[off + 1] = color[1];
-      this.pixelBuffer[off + 2] = color[2];
+
+      // Blend faction color at 50% opacity over underlying terrain
+      const tile = this.state.getTile(gx, gy);
+      const base =
+        tile && tile.terrain !== undefined
+          ? TERRAIN_COLORS[tile.terrain] || [34, 85, 34]
+          : [80, 80, 80];
+
+      const alpha = 0.5; // 50% opacity overlay
+      this.pixelBuffer[off] = Math.round(base[0] * (1 - alpha) + color[0] * alpha);
+      this.pixelBuffer[off + 1] = Math.round(base[1] * (1 - alpha) + color[1] * alpha);
+      this.pixelBuffer[off + 2] = Math.round(base[2] * (1 - alpha) + color[2] * alpha);
       this.pixelBuffer[off + 3] = 255;
     }
     this.dirty = true;

@@ -8,8 +8,8 @@ import { GameState } from "./GameState.js";
 
 // Systems
 import { FactionSystem } from "../systems/FactionSystem.js";
-import { ArmySystem } from "../systems/ArmySystem.js";
-import { BattleSystem } from "../systems/BattleSystem.js";
+// ArmySystem and BattleSystem are intentionally excluded — mobile armies have been
+// replaced by the organic pixel-based territory expansion in TerritorySystem.
 import { TerritorySystem } from "../systems/TerritorySystem.js";
 import { EconomySystem } from "../systems/EconomySystem.js";
 import { BuildingSystem } from "../systems/BuildingSystem.js";
@@ -37,8 +37,8 @@ export class GameEngine {
     // Initialize Systems
     this.systems = [
       new FactionSystem(this.state, this.eventBus),
-      new ArmySystem(this.state, this.eventBus),
-      new BattleSystem(this.state, this.eventBus),
+      // ArmySystem and BattleSystem are disabled because mobile armies have been removed.
+      // TerritorySystem now handles organic border expansion and pixel conflicts.
       new TerritorySystem(this.state, this.eventBus),
       new EconomySystem(this.state, this.eventBus),
       new BuildingSystem(this.state, this.eventBus),

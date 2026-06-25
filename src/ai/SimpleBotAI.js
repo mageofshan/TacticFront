@@ -1,6 +1,6 @@
-import { Events } from "../engine/EventBus.js";
-import { randInt } from "../utils/helpers.js";
-import { SIMPLE_BOT_TICK_INTERVAL } from "../config/constants.js";
+// ═══════════════════════════════════════════════════════════════
+// SIMPLE BOT AI — Basic faction AI for expansion and building
+// ═══════════════════════════════════════════════════════════════
 
 export class SimpleBotAI {
   constructor(state, eventBus) {
@@ -9,41 +9,35 @@ export class SimpleBotAI {
   }
 
   tick(currentTick) {
-    // Rate limit AI actions
-    if (currentTick % SIMPLE_BOT_TICK_INTERVAL !== 0) return;
+    // Simple AI runs every 30 ticks
+    if (currentTick % 30 !== 0) return;
 
     for (const faction of this.state.factions.values()) {
-      if (faction.botType !== "simple") continue;
-      if (this.state.eliminatedFactions.has(faction.id)) continue;
+      if (!faction.botType) continue; // skip player
 
-      const availableTroops = Math.floor(faction.totalTroops || 0);
-      // If they have at least some troops, occasionally spawn an army
-      if (availableTroops > 500 && Math.random() < 0.6) {
-        const send = Math.max(100, Math.floor(availableTroops * 0.25));
-        const tx = randInt(0, Math.max(0, this.state.mapWidth - 1));
-        const ty = randInt(0, Math.max(0, this.state.mapHeight - 1));
-
-        const army = this.state.createArmy(
-          faction.id,
-          faction.spawnX,
-          faction.spawnY,
-          send,
-          true,
-        );
-        army.targetX = tx;
-        army.targetY = ty;
-        army.status = "moving";
-
-        faction.totalTroops = Math.max(0, faction.totalTroops - send);
-        this.eventBus.emit(Events.ARMY_SPAWNED, { armyId: army.id });
+      // Simple AI: adjust ratios occasionally
+      if (currentTick % 120 === 0) {
+        // Vary worker ratio between 0.3 and 0.6
+        faction.workerRatio = 0.3 + Math.random() * 0.3;
+        // Vary offense ratio between 0.3 and 0.7
+        faction.offensiveRatio = 0.3 + Math.random() * 0.4;
       }
 
-      // Slider fuzzing
-      if (Math.random() < 0.05) {
-        faction.workerRatio = Math.max(
-          0.2,
-          Math.min(0.8, faction.workerRatio + (Math.random() * 0.08 - 0.04)),
-        );
+      // Simple AI: pick a random attack target occasionally
+      if (currentTick % 240 === 0 && Math.random() < 0.5) {
+        // Find a random enemy tile to target
+        const targets = [];
+        for (const other of this.state.factions.values()) {
+          if (other.id === faction.id) continue;
+          if (other.spawnX && other.spawnY) {
+            targets.push({ x: other.spawnX, y: other.spawnY });
+          }
+        }
+        if (targets.length > 0) {
+          const t = targets[Math.floor(Math.random() * targets.length)];
+          faction.attackTargetX = t.x;
+          faction.attackTargetY = t.y;
+        }
       }
     }
   }

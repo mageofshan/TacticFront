@@ -1,4 +1,4 @@
-import { SPAWN_MIN_DISTANCE, SPAWN_EDGE_MARGIN } from "../config/constants.js";
+import { SPAWN_MIN_DISTANCE, SPAWN_RADIUS, SPAWN_REINFORCEMENT } from "../config/constants.js";
 
 export class LobbyManager {
   constructor(state, eventBus, renderer) {
@@ -7,190 +7,206 @@ export class LobbyManager {
     this.renderer = renderer;
     this.overlay = null;
     this._clickHandler = this._onCanvasClick.bind(this);
-    this.selected = new Map(); // factionId -> { x,y }
+    this.playerHasPicked = false;
   }
 
-  async startSpawnSelection(playerFactionId, durationSec = 90) {
+  /**
+   * Phase 2: Show in-map spawn-selection overlay with a countdown.
+   * Bots stagger-pick their spawns during the first 2 seconds.
+   * Player clicks a land tile to select their spawn.
+   * Resolves once countdown hits 0 (or early if player picks and timer < 3s).
+   *
+   * @param {string} playerFactionId
+   * @param {number} durationSec - countdown length in seconds (default 10)
+   * @returns {Promise<void>}
+   */
+  async startSpawnSelection(playerFactionId, durationSec = 10) {
     return new Promise((resolve) => {
-      this._createOverlay(durationSec);
       this.playerFactionId = playerFactionId;
+      this.remaining = durationSec;
+      this.playerHasPicked = false;
+      this._resolve = resolve;
+
+      // Build and show overlay
+      this._createOverlay();
+
+      // Enable canvas clicks so the player can pick a spot
       this.renderer.canvas.addEventListener("click", this._clickHandler);
 
-      // Start/Ctrl flow: auto-assign spawns when countdown ends but do NOT auto-start the game.
-      // The overlay will expose a 'Start Game' button the user must press to proceed.
+      // Schedule bot spawn picks, staggered over the first 2 seconds
+      this._scheduleBotPicks();
+
+      // Start the countdown
       this.countdownInterval = setInterval(() => {
         this.remaining--;
-        this._updateOverlay();
+        this._updateCountdown();
         if (this.remaining <= 0) {
-          this._finishSelection();
-          // Enable start button but do not resolve until user presses Start
-          const startBtn = this.overlay.querySelector("#lobby-start-btn");
-          if (startBtn) startBtn.disabled = false;
-          clearInterval(this.countdownInterval);
+          this._finish();
         }
       }, 1000);
-
-      // Hook start button
-      this._startResolver = () => {
-        // Remove overlay and resolve
-        if (this.overlay && this.overlay.parentElement)
-          this.overlay.parentElement.removeChild(this.overlay);
-        this.renderer.canvas.removeEventListener("click", this._clickHandler);
-        resolve(this.selected);
-      };
     });
   }
 
-  _createOverlay(durationSec) {
-    this.remaining = durationSec;
+  // ─── Overlay ────────────────────────────────────────────────────────────────
+
+  _createOverlay() {
     this.overlay = document.createElement("div");
-    this.overlay.className = "lobby-overlay";
-    Object.assign(this.overlay.style, {
-      position: "absolute",
-      left: "12px",
-      top: "50px",
-      padding: "10px 14px",
-      background: "rgba(0,0,0,0.7)",
-      color: "#fff",
-      zIndex: 10000,
-    });
+    this.overlay.className = "spawn-overlay";
     this.overlay.innerHTML = `
-      <div style="font-size:16px; margin-bottom:6px"><strong>Spawn Selection</strong></div>
-      <div id="lobby-timer">${this.remaining}s</div>
-      <div style="margin-top:6px">Click on a land tile to claim your spawn. Auto-assign in ${this.remaining}s.</div>
-      <div style="margin-top:8px">
-        <label style="display:block; margin-bottom:6px; font-size:13px">Player name</label>
-        <input id="lobby-username" placeholder="Your name" style="width:180px; padding:6px; border-radius:4px; border:1px solid #444;" />
-      </div>
-      <div style="margin-top:8px">
-        <button id="lobby-start-btn" disabled style="padding:8px 12px; font-weight:700; background:#28a745; color:#fff; border:none; border-radius:4px; cursor:pointer">Start Game</button>
-        <button id="lobby-assign-btn" style="margin-left:8px; padding:8px 12px; background:#444; color:#fff; border:none; border-radius:4px; cursor:pointer">Auto-Assign Now</button>
-      </div>`;
-    document.body.appendChild(this.overlay);
+      <div class="spawn-overlay-title">Spawn Selection</div>
+      <div class="spawn-overlay-prompt">Click a land tile to choose your starting location</div>
+      <div id="spawn-countdown" class="spawn-overlay-countdown">${this.remaining}</div>
+      <div id="spawn-status" class="spawn-overlay-status waiting">Waiting for your selection…</div>
+    `;
+    // Overlay sits inside #game-container so position:absolute works
+    document.getElementById("game-container").appendChild(this.overlay);
+  }
 
-    // Bind buttons
-    const startBtn = this.overlay.querySelector("#lobby-start-btn");
-    startBtn.addEventListener("click", () => {
-      // Ensure single-use: disable immediately and resolve once
-      if (startBtn.disabled) return;
-      startBtn.disabled = true;
-      startBtn.innerText = "Starting...";
-      // apply username to player faction
-      const nameInput = this.overlay.querySelector("#lobby-username");
-      if (nameInput && nameInput.value && this.state.playerFactionId) {
-        const pf = this.state.factions.get(this.state.playerFactionId);
-        if (pf) pf.name = nameInput.value;
-      }
-      if (this._startResolver) this._startResolver();
-    });
-    this.overlay
-      .querySelector("#lobby-assign-btn")
-      .addEventListener("click", () => {
-        // Force finish selection (assign unassigned) and enable start
-        this._finishSelection();
-        if (startBtn) startBtn.disabled = false;
-        clearInterval(this.countdownInterval);
-      });
+  _updateCountdown() {
+    const el = this.overlay && this.overlay.querySelector("#spawn-countdown");
+    if (!el) return;
+    el.textContent = this.remaining;
+    // Trigger CSS pulse animation by toggling the class
+    el.classList.remove("pulse");
+    void el.offsetWidth; // reflow
+    el.classList.add("pulse");
+  }
 
-    // Allow pressing Enter in username to enable start once selection finished
-    const nameInput = this.overlay.querySelector("#lobby-username");
-    if (nameInput) {
-      nameInput.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter") {
-          // no-op; user must click Start — but set focus feedback
-          nameInput.blur();
-        }
-      });
+  _setStatus(text, isWaiting = false) {
+    const el = this.overlay && this.overlay.querySelector("#spawn-status");
+    if (!el) return;
+    el.textContent = text;
+    el.className = "spawn-overlay-status" + (isWaiting ? " waiting" : "");
+  }
+
+  _removeOverlay() {
+    if (this.overlay && this.overlay.parentElement) {
+      this.overlay.parentElement.removeChild(this.overlay);
+      this.overlay = null;
     }
   }
 
-  _updateOverlay() {
-    const el = this.overlay.querySelector("#lobby-timer");
-    if (el) el.innerText = `${this.remaining}s`;
+  // ─── Bot picks ──────────────────────────────────────────────────────────────
+
+  _scheduleBotPicks() {
+    const bots = [];
+    for (const f of this.state.factions.values()) {
+      if (f.id !== this.playerFactionId) bots.push(f);
+    }
+
+    // Spread bot picks across [200ms … 2000ms] so it feels simultaneous-ish
+    bots.forEach((bot, i) => {
+      const delay = 200 + (i / Math.max(bots.length - 1, 1)) * 1800;
+      setTimeout(() => {
+        if (!this.overlay) return; // countdown already finished
+        this._assignBotSpawn(bot);
+      }, delay);
+    });
   }
 
+  _assignBotSpawn(faction) {
+    // Try unclaimed capital cities first
+    const city = this.state.cities.find(
+      (c) => c.tier === "capital" && !c.factionId,
+    );
+    if (city) {
+      this._claimSpawn(faction, city.x, city.y);
+      city.factionId = faction.id;
+      return;
+    }
+
+    // Fallback: random valid land tile far enough from existing spawns
+    for (let tries = 0; tries < 1000; tries++) {
+      const rx = SPAWN_RADIUS + Math.floor(Math.random() * (this.state.mapWidth  - SPAWN_RADIUS * 2));
+      const ry = SPAWN_RADIUS + Math.floor(Math.random() * (this.state.mapHeight - SPAWN_RADIUS * 2));
+      const terr = this.state.getTerrain(rx, ry);
+      if (terr === 4 || terr === 5 || terr === undefined || terr === null) continue;
+      if (!this._isFarEnough(rx, ry)) continue;
+      this._claimSpawn(faction, rx, ry);
+      return;
+    }
+  }
+
+  _claimSpawn(faction, x, y) {
+    faction.spawnX = x;
+    faction.spawnY = y;
+    this.state.claimCircle(x, y, SPAWN_RADIUS, faction.factionIndex, SPAWN_REINFORCEMENT);
+  }
+
+  // ─── Player click ────────────────────────────────────────────────────────────
+
   _onCanvasClick(e) {
+    if (this.playerHasPicked) return;
+
     const rect = this.renderer.canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
     const tile = this.renderer.screenToTile(sx, sy);
     if (!tile) return;
 
-    const gx = tile.gx;
-    const gy = tile.gy;
+    const { gx, gy } = tile;
     const terrain = this.state.getTerrain(gx, gy);
-    // Reject water/coast
-    if (terrain === undefined || terrain === null) return;
-    // TERRAIN constants are numeric; 4/5 are water/coast but we keep simple check: require not water or coast (4/5)
-    if (terrain === 4 || terrain === 5) return;
+    // Reject water / coast (terrain 4 = water, 5 = coast)
+    if (terrain === undefined || terrain === null || terrain === 4 || terrain === 5) return;
 
-    // Check distance from other selected spawns
+    // Reject if too close to an existing spawn
+    if (!this._isFarEnough(gx, gy)) {
+      this._setStatus("⚠ Too close to another spawn — pick elsewhere", true);
+      return;
+    }
+
+    // Accept
+    const pf = this.state.factions.get(this.playerFactionId);
+    if (!pf) return;
+
+    this.playerHasPicked = true;
+    this._claimSpawn(pf, gx, gy);
+
+    // Center camera on chosen spot
+    this.renderer.centerOnWithZoom(gx, gy, Math.min(4, this.renderer.zoom * 1.2));
+
+    this._setStatus("✓ Spawn selected! Starting soon…");
+
+    // Remove click handler — player is done
+    this.renderer.canvas.removeEventListener("click", this._clickHandler);
+
+    // If very little time remains, finish immediately
+    if (this.remaining <= 2) {
+      this._finish();
+    }
+  }
+
+  // ─── Finish ──────────────────────────────────────────────────────────────────
+
+  _finish() {
+    if (!this.overlay) return; // already finished
+    clearInterval(this.countdownInterval);
+    this.renderer.canvas.removeEventListener("click", this._clickHandler);
+
+    // Auto-assign any faction that still has no spawn
+    for (const f of this.state.factions.values()) {
+      if (!f.spawnX || !f.spawnY) {
+        this._assignBotSpawn(f);
+      }
+    }
+
+    this._removeOverlay();
+    if (this._resolve) {
+      this._resolve();
+      this._resolve = null;
+    }
+  }
+
+  // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+  _isFarEnough(gx, gy) {
     for (const f of this.state.factions.values()) {
       if (f.spawnX && f.spawnY) {
         const dx = f.spawnX - gx;
         const dy = f.spawnY - gy;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < SPAWN_MIN_DISTANCE * SPAWN_MIN_DISTANCE) {
-          // too close
-          return;
-        }
+        if (dx * dx + dy * dy < SPAWN_MIN_DISTANCE * SPAWN_MIN_DISTANCE) return false;
       }
     }
-
-    // Accept selection
-    const pf = this.state.factions.get(this.playerFactionId);
-    if (pf) {
-      pf.spawnX = gx;
-      pf.spawnY = gy;
-      this.state.setTileOwner(gx, gy, pf.factionIndex, 255);
-      this.selected.set(pf.id, { x: gx, y: gy });
-      // Visual feedback: center camera
-      this.renderer.centerOnWithZoom(
-        gx,
-        gy,
-        Math.min(4, this.renderer.zoom * 1.2),
-      );
-      // finish early
-      this._finishSelection();
-    }
-  }
-
-  _finishSelection() {
-    this.renderer.canvas.removeEventListener("click", this._clickHandler);
-    clearInterval(this.countdownInterval);
-    if (this.overlay && this.overlay.parentElement)
-      this.overlay.parentElement.removeChild(this.overlay);
-
-    // Auto-assign any factions without spawn to nearest unclaimed capital or random valid tile
-    const unassigned = [];
-    for (const f of this.state.factions.values()) {
-      if (!f.spawnX || !f.spawnY) unassigned.push(f);
-    }
-
-    for (const f of unassigned) {
-      // Try to find an unclaimed capital
-      const city = this.state.cities.find(
-        (c) => c.tier === "capital" && !c.factionId,
-      );
-      if (city) {
-        f.spawnX = city.x;
-        f.spawnY = city.y;
-        city.factionId = f.id;
-        this.state.setTileOwner(city.x, city.y, f.factionIndex, 255);
-      } else {
-        // fallback: random valid tile
-        for (let tries = 0; tries < 500; tries++) {
-          const rx = Math.floor(Math.random() * this.state.mapWidth);
-          const ry = Math.floor(Math.random() * this.state.mapHeight);
-          const terr = this.state.getTerrain(rx, ry);
-          if (terr !== 4 && terr !== 5) {
-            f.spawnX = rx;
-            f.spawnY = ry;
-            this.state.setTileOwner(rx, ry, f.factionIndex, 255);
-            break;
-          }
-        }
-      }
-    }
+    return true;
   }
 }

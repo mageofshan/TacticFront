@@ -7,7 +7,38 @@
     <link rel="stylesheet" href="/src/index.css" />
   </head>
   <body>
-    <div id="game-container">
+    <!-- Pre-game lobby screen — shown before map generation -->
+    <div id="lobby-screen">
+      <div class="lobby-bg-grid"></div>
+      <div class="lobby-card">
+        <div class="lobby-logo">
+          <span class="lobby-logo-icon">⚔️</span>
+          <h1 class="lobby-title">TacticFront</h1>
+          <p class="lobby-subtitle">Conquer. Expand. Dominate.</p>
+        </div>
+        <div class="lobby-form">
+          <label class="lobby-label" for="lobby-username-input">Commander Name</label>
+          <input
+            id="lobby-username-input"
+            class="lobby-input"
+            type="text"
+            placeholder="Enter your name..."
+            maxlength="24"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <p id="lobby-input-error" class="lobby-error" hidden>Please enter a name to continue.</p>
+          <button id="lobby-start-btn" class="lobby-btn">
+            <span class="lobby-btn-text">Start Game</span>
+            <span class="lobby-btn-icon">→</span>
+          </button>
+        </div>
+        <p class="lobby-hint">Pick a spawn location on the map when the game begins.</p>
+      </div>
+    </div>
+
+    <!-- Game canvas — hidden until lobby finishes -->
+    <div id="game-container" style="display:none;">
       <canvas id="game-canvas"></canvas>
       <div id="ui-layer">
         <!-- UI Components will be mounted here by React later or vanilla JS -->

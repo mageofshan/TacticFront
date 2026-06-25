@@ -122,6 +122,7 @@ export class GameState {
       // Spawn
       spawnX: opts.spawnX || 0,
       spawnY: opts.spawnY || 0,
+      attackTarget: null, // { x, y }
 
       // Stats
       totalTilesOwned: 0,

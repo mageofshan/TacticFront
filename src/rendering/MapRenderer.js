@@ -247,8 +247,8 @@ export class MapRenderer {
       }
     }
 
-    // Render armies
-    this._renderArmies();
+    // Render attack targets and paths
+    this._renderAttackTargets();
 
     // Render battles
     this._renderBattles();
@@ -473,59 +473,54 @@ export class MapRenderer {
     return v;
   }
 
-  // ── ARMIES ───────────────────────────────────────────────
-  _renderArmies() {
+  // ── ATTACK TARGETS & PATHS ───────────────────────────────
+  _renderAttackTargets() {
     const ctx = this.ctx;
-    for (const army of this.state.armies.values()) {
-      const faction = this.state.factions.get(army.factionId);
-      if (!faction) continue;
+    const tick = this.state.currentTick;
 
-      const radius = Math.max(2, Math.min(8, army.troopCount / 500));
+    for (const faction of this.state.factions.values()) {
+      if (this.state.eliminatedFactions.has(faction.id)) continue;
+      if (!faction.attackTarget) continue;
 
-      // Influence zone (semi-transparent)
-      ctx.globalAlpha = 0.08;
-      ctx.fillStyle = faction.factionColor;
+      const tx = faction.attackTarget.x;
+      const ty = faction.attackTarget.y;
+
+      // Draw a line from the faction's spawn point to the target (semi-transparent dotted line)
+      ctx.strokeStyle = faction.factionColor;
+      ctx.lineWidth = 0.5;
+      ctx.globalAlpha = 0.4;
+      ctx.setLineDash([1, 1]);
       ctx.beginPath();
-      ctx.arc(army.x, army.y, army.influenceRadius, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(faction.spawnX, faction.spawnY);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-      // Army circle
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = faction.factionColor;
-      ctx.strokeStyle = "#000";
-      ctx.lineWidth = 0.3;
+      // Draw a pulsing target crosshair/reticle at (tx, ty)
+      const pulse = 0.6 + Math.sin(tick * 0.15) * 0.4;
+      ctx.strokeStyle = faction.factionColor;
+      ctx.lineWidth = 0.4;
+      ctx.globalAlpha = pulse;
+
+      // Target circle
       ctx.beginPath();
-      ctx.arc(army.x, army.y, radius, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(tx, ty, 3, 0, Math.PI * 2);
       ctx.stroke();
 
-      // Troop count label (only when zoomed in enough)
-      if (this.zoom > 2) {
-        ctx.fillStyle = "#fff";
-        ctx.font = `${Math.max(2, (4 / this.zoom) * 2)}px sans-serif`;
-        ctx.textAlign = "center";
-        ctx.fillText(
-          army.troopCount >= 1000
-            ? `${(army.troopCount / 1000).toFixed(1)}k`
-            : `${army.troopCount}`,
-          army.x,
-          army.y - radius - 1,
-        );
-      }
+      // Dotted outer circle
+      ctx.setLineDash([1, 1]);
+      ctx.beginPath();
+      ctx.arc(tx, ty, 6 * pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-      // Movement line
-      if (army.status === "moving" && army.targetX !== undefined) {
-        ctx.strokeStyle = faction.factionColor;
-        ctx.lineWidth = 0.3;
-        ctx.globalAlpha = 0.4;
-        ctx.setLineDash([1, 1]);
-        ctx.beginPath();
-        ctx.moveTo(army.x, army.y);
-        ctx.lineTo(army.targetX, army.targetY);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.globalAlpha = 1;
-      }
+      // Crosshair lines
+      ctx.beginPath();
+      ctx.moveTo(tx - 4, ty); ctx.lineTo(tx + 4, ty);
+      ctx.moveTo(tx, ty - 4); ctx.lineTo(tx, ty + 4);
+      ctx.stroke();
+
+      ctx.globalAlpha = 1;
     }
   }
 
