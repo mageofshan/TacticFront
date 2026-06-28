@@ -3,7 +3,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 import { Events } from "../engine/EventBus.js";
-import { BUILDING_DEFS } from "../config/buildingData.js";
+import { BUILDINGS } from "../config/buildingData.js";
 
 export class UIManager {
   constructor(layerId, engine, renderer, eventBus) {
@@ -33,6 +33,7 @@ export class UIManager {
       <div class="resource-group"><span class="res-icon">👥</span><span id="res-pop" class="res-value">0</span></div>
       <div class="resource-group"><span class="res-icon">🔬</span><span id="res-research" class="res-value">0</span></div>
       <div class="resource-group"><span class="res-icon">⚔️</span><span id="res-troops" class="res-value">0</span></div>
+      <div class="resource-group"><span class="res-icon">🛡️</span><span id="res-shield" class="res-value">0</span></div>
       <div class="spacer"></div>
       <div class="resource-group"><span id="res-season">🌸 Spring</span></div>
       <div class="time-controls">
@@ -71,6 +72,14 @@ export class UIManager {
       <div class="stat-row">
         <span>👥 Population:</span>
         <span id="panel-pop">0</span>
+      </div>
+      <div class="stat-row">
+        <span>🏙️ Max Pop:</span>
+        <span id="panel-max-pop">0</span>
+      </div>
+      <div class="stat-row">
+        <span>🛡️ Shield:</span>
+        <span id="panel-shield">—</span>
       </div>
 
       <hr class="panel-divider"/>
@@ -223,7 +232,7 @@ export class UIManager {
     if (!pf) return;
 
     // Category tabs
-    const categories = [...new Set(BUILDING_DEFS.map((b) => b.category))];
+    const categories = [...new Set(Object.values(BUILDINGS).map((b) => b.tab))];
 
     const modal = document.createElement("div");
     modal.className = "building-menu-modal";
@@ -269,13 +278,13 @@ export class UIManager {
 
     const renderGrid = (cat) => {
       grid.innerHTML = "";
-      const defs = BUILDING_DEFS.filter((b) => b.category === cat);
+      const defs = Object.values(BUILDINGS).filter((b) => b.tab === cat);
       defs.forEach((def) => {
         const card = document.createElement("div");
         card.className = "building-card";
 
         // Check affordability & limits
-        const canAfford = (pf.gold || 0) >= def.cost;
+        const canAfford = (pf.gold || 0) >= def.goldCost;
         let atLimit = false;
         if (def.unique) {
           const existing = (this.state.buildings || []).filter(
@@ -296,7 +305,7 @@ export class UIManager {
               ${def.name}
               ${def.unique ? '<span class="building-badge unique">Unique</span>' : ""}
             </div>
-            <div class="building-cost">💰 ${def.cost}</div>
+            <div class="building-cost">💰 ${def.goldCost}</div>
           </div>
         `;
         card.appendChild(top);
@@ -376,11 +385,43 @@ export class UIManager {
   _commandAttack() {
     if (!this.radialTarget) return;
     const { gx, gy } = this.radialTarget;
+
     const pf = this.state.factions.get(this.state.playerFactionId);
-    if (pf) {
-      pf.attackTargetX = gx;
-      pf.attackTargetY = gy;
+    if (!pf) return;
+
+    // Validate target tile
+    const tileData = this.state.getTile(gx, gy);
+    if (!tileData) return;
+    if (tileData.owner === pf.factionIndex) {
+      alert("You cannot attack your own territory!");
+      return;
     }
+    if (tileData.terrain === 4) {
+      alert("Cannot attack deep water!");
+      return;
+    }
+
+    // Check available troops
+    const send = Math.min(
+      800,
+      Math.floor((pf.totalTroops || 0) * pf.offensiveRatio) || 100,
+    );
+    if (send <= 0) {
+      alert("You have no attacking troops! Increase your Attack Ratio and Troop Ratio in the Faction Command panel.");
+      return;
+    }
+
+    // Create army at faction's spawn and issue move order toward target
+    const army = this.state.createArmy(pf.id, pf.spawnX, pf.spawnY, send, true);
+    army.targetX = gx;
+    army.targetY = gy;
+    army.status = "moving";
+    pf.totalTroops = Math.max(0, (pf.totalTroops || 0) - send);
+
+    // Set attack target for map rendering
+    pf.attackTarget = { x: gx, y: gy };
+
+    this.eventBus.emit("attack:launched", { factionId: pf.id, targetX: gx, targetY: gy, troopCount: send });
   }
 
   _showTileInfo() {
@@ -424,18 +465,21 @@ export class UIManager {
     document.getElementById("res-gold").textContent = Math.floor(
       pf.gold || 0,
     );
-    document.getElementById("res-prod").textContent = Math.floor(
-      pf.production || 0,
-    );
+    const energyNet = (pf.energyProduction || 0) - (pf.energyConsumption || 0);
+    const energySign = energyNet >= 0 ? "+" : "";
+    document.getElementById("res-prod").textContent =
+      `${Math.floor(pf.energy || 0)} (${energySign}${Math.floor(energyNet)})`;
     document.getElementById("res-pop").textContent = Math.floor(
       pf.population || 0,
     );
     document.getElementById("res-research").textContent = Math.floor(
-      pf.research || 0,
+      pf.sciencePoints || 0,
     );
     document.getElementById("res-troops").textContent = Math.floor(
       pf.totalTroops || 0,
     );
+    document.getElementById("res-shield").textContent =
+      pf.shieldValue !== undefined ? pf.shieldValue : "—";
 
     // Season
     const seasonNames = ["🌸 Spring", "☀️ Summer", "🍂 Autumn", "❄️ Winter"];
@@ -447,6 +491,10 @@ export class UIManager {
     // Faction Panel
     const pop = Math.floor(pf.population || 0);
     this.factionPanel.querySelector("#panel-pop").textContent = pop;
+    this.factionPanel.querySelector("#panel-max-pop").textContent =
+      pf.maxPopulation !== undefined ? Math.floor(pf.maxPopulation).toLocaleString() : "—";
+    this.factionPanel.querySelector("#panel-shield").textContent =
+      pf.shieldValue !== undefined ? pf.shieldValue : "—";
 
     const wr = pf.workerRatio ?? 0.5;
     const workers = Math.floor(pop * wr);
@@ -483,10 +531,10 @@ export class UIManager {
 
     // Target
     const targetEl = this.factionPanel.querySelector("#target-status");
-    if (pf.attackTargetX !== undefined && pf.attackTargetY !== undefined) {
+    if (pf.attackTarget) {
       targetEl.innerHTML = `
         <span class="target-active-badge">ACTIVE</span>
-        Target: (${pf.attackTargetX}, ${pf.attackTargetY})<br/>
+        Target: (${pf.attackTarget.x}, ${pf.attackTarget.y})<br/>
         <span class="target-instructions-active">Troops en route — right-click to redirect</span>
       `;
     } else {

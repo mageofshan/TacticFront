@@ -1,0 +1,601 @@
+From an initial inspection of the repository, this is **not a conventional Express REST backend**. The server is a **real-time multiplayer game server** that combines HTTP APIs with persistent WebSocket connections, using a clustered architecture where multiple worker processes each host independent game instances.
+
+## High-Level Architecture
+
+```text
+                    Internet
+                        │
+                Nginx / Reverse Proxy
+                        │
+                Master Process (Express)
+                        │
+      ┌─────────────────┴─────────────────┐
+      │                                   │
+ Creates lobbies                  Static assets
+ Schedules games                  API gateway
+ Tracks workers
+      │
+      │ IPC (cluster messages)
+      ▼
+ ┌──────────┬──────────┬──────────┐
+ │ Worker 0 │ Worker 1 │ Worker N │
+ └──────────┴──────────┴──────────┘
+      │          │          │
+ GameManager GameManager GameManager
+      │          │          │
+   Game A     Game B     Game C
+      │
+ WebSocket clients
+```
+
+Unlike a CRUD web application, the **GameManager** is the core of the backend. Every worker owns multiple game simulations and advances them independently.
+
+---
+
+# Technology Stack
+
+## Language
+
+* TypeScript
+* ES Modules (`"type": "module"`)
+
+The server runs directly from TypeScript using:
+
+```bash
+node --loader ts-node/esm
+```
+
+There is no separate compilation step during development.
+
+---
+
+## Runtime
+
+Node.js
+
+Uses:
+
+* cluster
+* worker processes
+* HTTP server
+* WebSockets
+
+---
+
+## HTTP Framework
+
+Express
+
+Express is only responsible for:
+
+* REST endpoints
+* serving static files
+* middleware
+* validation
+
+Gameplay does **not** occur over Express.
+
+---
+
+## Real-Time Networking
+
+The actual multiplayer protocol is:
+
+```
+ws
+```
+
+using
+
+```ts
+WebSocketServer
+```
+
+from
+
+```
+ws
+```
+
+Persistent socket connections carry nearly all gameplay traffic.
+
+---
+
+## Validation
+
+Everything entering the backend is validated using
+
+```
+zod
+```
+
+Example:
+
+```ts
+CreateGameInputSchema.safeParse(req.body)
+```
+
+This avoids manual validation logic.
+
+---
+
+## Database
+
+The repository includes
+
+```
+pg
+```
+
+meaning PostgreSQL.
+
+No ORM (Prisma, TypeORM, Sequelize, etc.) is used.
+
+Instead the project appears to use raw SQL.
+
+---
+
+## AWS
+
+The server integrates with
+
+* S3
+* Redshift
+
+through the AWS SDK.
+
+Likely uses:
+
+* analytics
+* replay storage
+* assets
+* statistics
+
+---
+
+## Authentication
+
+Uses
+
+```
+jose
+```
+
+instead of Passport.
+
+JWT verification is handled manually.
+
+Worker imports include
+
+```ts
+verifyClientToken()
+getUserMe()
+```
+
+indicating JWT-based authentication.
+
+---
+
+## Observability
+
+Very advanced.
+
+Includes
+
+* OpenTelemetry
+* Prometheus
+* Winston logging
+
+Metrics include
+
+* traces
+* logs
+* host metrics
+* custom worker metrics
+
+---
+
+## Rate Limiting
+
+Two systems exist.
+
+Express middleware:
+
+```ts
+express-rate-limit
+```
+
+and
+
+```
+Gatekeeper
+```
+
+which is a custom rate limiting layer.
+
+---
+
+# Startup Workflow
+
+The entrypoint is
+
+```
+src/server/Server.ts
+```
+
+Its workflow is extremely small.
+
+```text
+Load .env
+
+↓
+
+Check cluster.isPrimary
+
+↓
+
+Primary?
+
+↓
+
+startMaster()
+
+or
+
+startWorker()
+```
+
+---
+
+# Master Process
+
+The master server does **not** simulate games.
+
+Instead it orchestrates the cluster.
+
+Responsibilities include:
+
+* launching workers
+* monitoring workers
+* restarting crashed workers
+* scheduling public games
+* serving static assets
+* HTTP gateway
+* tracking lobby IDs
+
+Pseudo workflow:
+
+```text
+Master starts
+
+↓
+
+Read configuration
+
+↓
+
+Fork N workers
+
+↓
+
+Workers boot
+
+↓
+
+Workers report READY
+
+↓
+
+Master begins scheduling games
+
+↓
+
+Receives IPC messages
+
+↓
+
+Updates public/private lobby registry
+
+↓
+
+Restarts dead workers
+```
+
+---
+
+# Worker Architecture
+
+Each worker contains:
+
+```text
+Express
+
++
+
+WebSocketServer
+
++
+
+GameManager
+```
+
+The GameManager owns every active game hosted on that worker.
+
+Each worker exposes routes such as
+
+```
+POST /api/create_game/:id
+
+POST /api/start_game/:id
+```
+
+Before creating a game it verifies:
+
+1. schema validation
+2. admin token (for public games)
+3. worker ownership
+
+Ownership is determined by
+
+```ts
+config.workerIndex(id)
+```
+
+meaning every lobby hashes to exactly one worker.
+
+That guarantees only one simulation exists for each lobby.
+
+---
+
+# Worker Request Flow
+
+Creating a lobby follows roughly:
+
+```text
+HTTP POST
+
+↓
+
+Express
+
+↓
+
+Rate limiter
+
+↓
+
+Gatekeeper
+
+↓
+
+Zod validation
+
+↓
+
+Authentication
+
+↓
+
+Worker ownership check
+
+↓
+
+GameManager.createGame()
+
+↓
+
+Game instance
+
+↓
+
+IPC message to Master
+
+↓
+
+Master records lobby
+```
+
+---
+
+# WebSocket Flow
+
+Gameplay does **not** repeatedly call REST endpoints.
+
+Instead:
+
+```text
+Client connects
+
+↓
+
+WebSocket handshake
+
+↓
+
+Authentication
+
+↓
+
+Client object
+
+↓
+
+GameManager
+
+↓
+
+Game instance
+
+↓
+
+Simulation
+
+↓
+
+State updates
+
+↓
+
+WebSocket messages
+```
+
+The server keeps thousands of game events flowing over long-lived sockets instead of HTTP polling.
+
+---
+
+# Process Communication
+
+The architecture uses Node's built-in cluster IPC.
+
+Workers send messages like
+
+```text
+GAME_CREATED
+
+WORKER_READY
+```
+
+Master receives them through
+
+```ts
+cluster.on("message")
+```
+
+No Redis pub/sub or RabbitMQ is involved.
+
+Communication remains entirely inside the Node cluster.
+
+---
+
+# Why Use Clustering?
+
+One Node process is single-threaded.
+
+Games consume CPU.
+
+Instead of
+
+```text
+1 process
+```
+
+they run
+
+```text
+CPU Core 1
+
+Worker 0
+
+CPU Core 2
+
+Worker 1
+
+CPU Core 3
+
+Worker 2
+```
+
+allowing independent simulations to execute in parallel across cores.
+
+---
+
+# Security Pipeline
+
+Incoming requests typically pass through:
+
+```text
+HTTP Request
+
+↓
+
+Express
+
+↓
+
+Rate limiter
+
+↓
+
+Gatekeeper
+
+↓
+
+JSON parser
+
+↓
+
+Zod schema validation
+
+↓
+
+JWT verification
+
+↓
+
+Authorization
+
+↓
+
+GameManager
+
+↓
+
+Game
+```
+
+This ordering prevents invalid or abusive requests from reaching the game logic.
+
+---
+
+# Deployment Stack
+
+From the repository root:
+
+* `Dockerfile` — containerized deployment.
+* `nginx.conf` — reverse proxy, likely terminating TLS and routing requests.
+* `ecosystem.config.cjs` — process management with PM2.
+* `.github/workflows/` — CI/CD via GitHub Actions.
+* `deploy.sh` — deployment automation.
+
+A typical production flow is:
+
+```text
+GitHub Actions
+
+↓
+
+Docker image build
+
+↓
+
+Server deployment
+
+↓
+
+PM2 starts master
+
+↓
+
+Master forks workers
+
+↓
+
+Workers initialize GameManagers
+
+↓
+
+Server accepts HTTP and WebSocket traffic
+```
+
+## Architectural Assessment
+
+This backend is closer to a dedicated multiplayer game server than a traditional web application. Several design choices stand out:
+
+* **Process separation:** The master process focuses on orchestration while workers handle simulation, improving fault isolation.
+* **Deterministic game placement:** Lobby IDs map to specific workers, eliminating synchronization issues between workers.
+* **WebSocket-first communication:** Real-time gameplay uses persistent connections instead of frequent HTTP requests.
+* **Strong input validation:** `zod` schemas validate requests before they reach business logic.
+* **Production observability:** Integrated logging, metrics, and tracing indicate the project is designed to operate at scale.
+* **Minimal framework overhead:** The project relies on native Node.js capabilities (cluster, IPC, HTTP) and lightweight libraries rather than adopting a large application framework.
+
+Overall, the backend resembles the architecture used by real-time multiplayer strategy or simulation servers, where the authoritative game state resides on worker processes and the master process serves primarily as a coordinator.

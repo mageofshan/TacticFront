@@ -5,10 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:server": "node server/index.js",
+    "dev:all": "npx concurrently -n frontend,server -c cyan,yellow \"npm run dev\" \"npm run dev:server\"",
     "build": "tsc && vite build",
     "preview": "vite preview"
   },
+  "dependencies": {
+    "express": "^5.1.0",
+    "uuid": "^11.1.0",
+    "ws": "^8.18.2",
+    "zod": "^4.4.3"
+  },
   "devDependencies": {
+    "concurrently": "^9.1.2",
     "typescript": "~6.0.2",
     "vite": "^8.0.12"
   }

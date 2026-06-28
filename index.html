@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Territorial Conquest</title>
-    <link rel="stylesheet" href="/src/index.css" />
+    <link rel="stylesheet" href="/src/client/index.css" />
   </head>
   <body>
     <!-- Pre-game lobby screen — shown before map generation -->
@@ -16,24 +16,96 @@
           <h1 class="lobby-title">TacticFront</h1>
           <p class="lobby-subtitle">Conquer. Expand. Dominate.</p>
         </div>
-        <div class="lobby-form">
-          <label class="lobby-label" for="lobby-username-input">Commander Name</label>
-          <input
-            id="lobby-username-input"
-            class="lobby-input"
-            type="text"
-            placeholder="Enter your name..."
-            maxlength="24"
-            autocomplete="off"
-            spellcheck="false"
-          />
-          <p id="lobby-input-error" class="lobby-error" hidden>Please enter a name to continue.</p>
-          <button id="lobby-start-btn" class="lobby-btn">
-            <span class="lobby-btn-text">Start Game</span>
-            <span class="lobby-btn-icon">→</span>
-          </button>
+
+        <!-- Single-player tab -->
+        <div class="lobby-tabs">
+          <button class="lobby-tab active" data-tab="sp">Single Player</button>
+          <button class="lobby-tab" data-tab="mp">Multiplayer</button>
         </div>
-        <p class="lobby-hint">Pick a spawn location on the map when the game begins.</p>
+
+        <!-- Single-player form -->
+        <div class="lobby-tab-content" id="tab-sp">
+          <div class="lobby-form">
+            <label class="lobby-label" for="lobby-username-input">Commander Name</label>
+            <input
+              id="lobby-username-input"
+              class="lobby-input"
+              type="text"
+              placeholder="Enter your name..."
+              maxlength="24"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <p id="lobby-input-error" class="lobby-error" hidden>Please enter a name to continue.</p>
+            <button id="lobby-start-btn" class="lobby-btn">
+              <span class="lobby-btn-text">Start Game</span>
+              <span class="lobby-btn-icon">→</span>
+            </button>
+          </div>
+          <p class="lobby-hint">Pick a spawn location on the map when the game begins.</p>
+        </div>
+
+        <!-- Multiplayer form -->
+        <div class="lobby-tab-content" id="tab-mp" style="display:none;">
+          <div class="lobby-form">
+
+            <!-- Step 1: Connection setup -->
+            <div id="mp-setup">
+              <label class="lobby-label" for="mp-name-input">Your Name</label>
+              <input
+                id="mp-name-input"
+                class="lobby-input"
+                type="text"
+                placeholder="Enter your name..."
+                maxlength="24"
+                autocomplete="off"
+                spellcheck="false"
+                value="Player"
+              />
+
+              <label class="lobby-label" for="mp-map-select">Map Size</label>
+              <select id="mp-map-select" class="lobby-input">
+                <option value="small">Small (8 players)</option>
+                <option value="medium" selected>Medium (16 players)</option>
+                <option value="large">Large (32 players)</option>
+              </select>
+
+              <label class="lobby-label" for="mp-room-input">Room ID</label>
+              <input
+                id="mp-room-input"
+                class="lobby-input"
+                type="text"
+                placeholder="Enter room ID to join, or leave empty to create"
+                maxlength="16"
+                autocomplete="off"
+                spellcheck="false"
+              />
+
+              <div style="display:flex;gap:8px;margin-top:8px;">
+                <button id="mp-create-btn" class="lobby-btn" style="flex:1;">
+                  <span class="lobby-btn-text">Create Room</span>
+                </button>
+                <button id="mp-join-btn" class="lobby-btn" style="flex:1;">
+                  <span class="lobby-btn-text">Join Room</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Step 2: Room lobby (shown after joining) -->
+            <div id="mp-lobby" style="display:none;">
+              <p class="lobby-label" style="text-align:center;">Room: <span id="mp-room-display"></span></p>
+              <p id="mp-players-list" class="lobby-hint" style="margin:8px 0;">Waiting for players...</p>
+              <button id="mp-ready-btn" class="lobby-btn" style="background:linear-gradient(135deg,#059669,#047857);">
+                <span class="lobby-btn-text">Ready ✓</span>
+              </button>
+              <p id="mp-lobby-hint" class="lobby-hint" style="margin-top:6px;">
+                Click Ready when you're ready to start. All players must ready up.
+              </p>
+            </div>
+
+            <p id="mp-status" class="lobby-hint" style="margin-top:8px;">Enter a name and create or join a room.</p>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -44,6 +116,6 @@
         <!-- UI Components will be mounted here by React later or vanilla JS -->
       </div>
     </div>
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/src/client/main.js"></script>
   </body>
 </html>

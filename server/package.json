@@ -1,0 +1,11 @@
+{
+  "name": "tacticfront-server",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js"
+  },
+  "//dependencies": "Dependencies are managed at workspace root (../package.json). Node resolves them via parent-directory node_modules/."
+}
