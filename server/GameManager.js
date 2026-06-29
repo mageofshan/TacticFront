@@ -1,46 +1,34 @@
 // ═══════════════════════════════════════════════════════════════════
-// GAME MANAGER — Owns all active game instances on this worker
-// Document: "GameManager is the core of the backend. Every worker owns
-// multiple game simulations and advances them independently."
+// GAME MANAGER (Stateless KV Version)
+// Modeled for Vercel Serverless environment.
+// Instead of in-memory maps and background tick loops, this class
+// loads state from Vercel KV, processes an action, and saves it back.
 // ═══════════════════════════════════════════════════════════════════
 
-import { GameServer } from './GameServer.js';
+import { kv } from '@vercel/kv';
 import { GameEngine } from '../src/core/engine/GameEngine.js';
 import { GameState } from '../src/core/engine/GameState.js';
 import { EventBus } from '../src/core/engine/EventBus.js';
 import { MapGenerator } from '../src/client/map/MapGenerator.js';
-
-const MAX_GAMES = 100;
+import { v4 as uuidv4 } from 'uuid';
 
 export class GameManager {
-  constructor() {
-    this.games = new Map();       // gameId → { server: GameServer, engine: GameEngine, state: GameState }
-    this._nextGameId = 1;
-  }
 
   /**
-   * Create a new game lobby.
-   * Generates the map, initialises engines, creates factions.
+   * Create a new game lobby statelessly using Vercel KV.
    * @param {Object} opts
-   * @param {string} opts.mapKey - 'small'|'medium'|'large'|'epic'
-   * @param {number} [opts.seed]
-   * @param {Array} [opts.factions] - Faction definitions
-   * @returns {{ gameId: string, server: GameServer, state: GameState }}
+   * @returns {Promise<{ gameId: string, state: GameState }>}
    */
-  createGame(opts = {}) {
-    if (this.games.size >= MAX_GAMES) {
-      throw new Error('Server full — maximum games reached');
-    }
-
-    const gameId = `game${this._nextGameId++}`;
+  async createGame(opts = {}) {
+    const gameId = `game_${uuidv4().substring(0, 8)}`;
     const mapKey = opts.mapKey || 'small';
     const seed = opts.seed || Date.now();
 
-    // 1. Generate the map
+    // Generate the map
     const mapResult = MapGenerator.generate(mapKey, seed);
     const { chunks, width, height, cities } = mapResult;
 
-    // 2. Create game state
+    // Create initial game state
     const state = new GameState();
     state.mapWidth = width;
     state.mapHeight = height;
@@ -50,77 +38,87 @@ export class GameManager {
     state.status = 'lobby';
     state.isMultiplayer = true;
 
-    // 3. Create event bus and engine
-    const eventBus = new EventBus();
-    const engine = new GameEngine(state, eventBus);
-
-    // 4. Create factions
+    // Create factions
     const factionDefs = opts.factions || [
-      { name: 'Red',   color: '#ff4444', botType: null, spawnX: Math.floor(width * 0.1),  spawnY: Math.floor(height * 0.1) },
-      { name: 'Blue',  color: '#4444ff', botType: null, spawnX: Math.floor(width * 0.9),  spawnY: Math.floor(height * 0.9) },
+      { name: 'Red', color: '#ff4444', botType: null, spawnX: Math.floor(width * 0.1), spawnY: Math.floor(height * 0.1) },
+      { name: 'Blue', color: '#4444ff', botType: null, spawnX: Math.floor(width * 0.9), spawnY: Math.floor(height * 0.9) },
     ];
     for (const fc of factionDefs) {
       state.createFaction(fc);
     }
 
-    // 5. Create the game session server
-    const server = new GameServer(gameId, engine, chunks);
-    server._onGameEnd = (id) => this._cleanup(id);
+    // Save initial state to Vercel KV
+    const serializedState = state.serialize ? state.serialize() : JSON.stringify(state);
 
-    const entry = { server, engine, state, eventBus, mapChunks: chunks };
-    this.games.set(gameId, entry);
+    await kv.set(`game:${gameId}`, serializedState);
+    await kv.sadd('active_games', gameId);
 
-    return { gameId, server, state };
+    return { gameId, state };
   }
 
   /**
-   * Retrieve a game instance.
+   * Process a player input statelessly.
+   * Fetches state from KV, processes action, saves back.
+   * @param {string} gameId 
+   * @param {string} clientId 
+   * @param {string} action 
+   * @param {Object} actionData 
+   * @returns {Promise<{ success: boolean, error?: string, broadcastData?: any, stateDelta?: any }>}
    */
-  getGame(gameId) {
-    return this.games.get(gameId) || null;
+  async handleInput(gameId, clientId, action, actionData) {
+    // 1. Fetch current game state from KV
+    const rawState = await kv.get(`game:${gameId}`);
+    if (!rawState) {
+      return { success: false, error: 'Game not found' };
+    }
+
+    // 2. Hydrate GameState object
+    const state = new GameState();
+    if (state.deserialize) {
+      state.deserialize(rawState);
+    } else {
+      Object.assign(state, rawState);
+    }
+
+    // 3. Setup ephemeral engine for this specific tick/action
+    const eventBus = new EventBus();
+    const engine = new GameEngine(state, eventBus);
+
+    // Track state changes to broadcast
+    const stateChanges = [];
+    eventBus.on('state_changed', (change) => {
+      stateChanges.push(change);
+    });
+
+    try {
+      // 4. Execute the action via the engine
+      engine.handlePlayerAction(clientId, action, actionData);
+
+      // Since there is no continuous loop in serverless, we run a simulated "tick" 
+      // immediately after processing the input to resolve combat/movement consequences.
+      engine.tick(16);
+
+      // 5. Save updated state back to KV
+      // Note: In production, we would use a KV transaction (WATCH/MULTI/EXEC) 
+      // or optimistic locking to prevent race conditions if two players act concurrently.
+      const updatedSerializedState = state.serialize ? state.serialize() : JSON.stringify(state);
+      await kv.set(`game:${gameId}`, updatedSerializedState);
+
+      return {
+        success: true,
+        broadcastData: actionData,
+        stateDelta: stateChanges
+      };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
   }
 
   /**
-   * List all active games (summary).
+   * Cleanup finished games.
    */
-  listGames() {
-    return Array.from(this.games.entries()).map(([id, entry]) => ({
-      id,
-      phase: entry.server.phase,
-      playerCount: entry.server.players.size,
-      maxPlayers: 8,
-      mapSize: `${entry.state.mapWidth}x${entry.state.mapHeight}`,
-    }));
-  }
-
-  /**
-   * Start a game's tick loop (called after phase transitions to PLAYING).
-   */
-  startGameLoop(gameId) {
-    const entry = this.games.get(gameId);
-    if (!entry) return false;
-    entry.server.startTickLoop();
-    return true;
-  }
-
-  /**
-   * Remove a completed game.
-   */
-  _cleanup(gameId) {
-    const entry = this.games.get(gameId);
-    if (!entry) return;
-
-    // Stop the tick loop
-    entry.server.stopTickLoop();
-
-    // Remove from registry
-    this.games.delete(gameId);
-  }
-
-  /**
-   * Total active games count.
-   */
-  get size() {
-    return this.games.size;
+  async cleanup(gameId) {
+    await kv.del(`game:${gameId}`);
+    await kv.srem('active_games', gameId);
   }
 }
